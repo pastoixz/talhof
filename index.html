@@ -50,6 +50,9 @@
 <script>
 const db = supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY);
 const $ = id => document.getElementById(id);
+let frei = null; // aktuell freie Plätze
+
+const AUSGEBUCHT = "Leider ausgebucht: Alle Plätze für dieses Essen sind vergeben. Eine Anmeldung ist nicht mehr möglich.";
 
 function showMsg(text, ok) {
   const m = $("msg"); m.textContent = text; m.className = "msg " + (ok ? "ok" : "err");
@@ -67,11 +70,11 @@ async function laden() {
     $("meta").textContent = teile.join(", ");
     if (e.flyer_url) $("flyer").src = e.flyer_url;
   }
-  const { data: frei } = await db.rpc("freie_plaetze");
-  if (typeof frei === "number") {
+  const { data: f } = await db.rpc("freie_plaetze");
+  if (typeof f === "number") {
+    frei = f;
     if (frei <= 0) {
       $("places").textContent = "Leider ausgebucht.";
-      $("send").disabled = true;
     } else {
       $("places").textContent = frei === 1 ? "Noch 1 Platz frei." : "Noch " + frei + " Plätze frei.";
       $("personen").max = Math.min(20, frei);
@@ -87,6 +90,10 @@ $("form").addEventListener("submit", async ev => {
   if (!name || !email.includes("@") || !(personen >= 1)) {
     return showMsg("Bitte Name, gültige E-Mail und Personenzahl angeben.", false);
   }
+  if (frei !== null && frei <= 0) return showMsg(AUSGEBUCHT, false);
+  if (frei !== null && personen > frei) {
+    return showMsg(frei === 1 ? "Es ist nur noch 1 Platz frei. Bitte passe die Personenzahl an." : "Es sind nur noch " + frei + " Plätze frei. Bitte passe die Personenzahl an.", false);
+  }
   $("send").disabled = true;
   const { data, error } = await db.rpc("anmelden", {
     p_name: name, p_email: email, p_personen: personen, p_bemerkung: $("bemerkung").value.trim()
@@ -95,7 +102,10 @@ $("form").addEventListener("submit", async ev => {
   if (data !== "ok") {
     $("send").disabled = false;
     await laden();
-    return showMsg(data === "voll" ? "Für so viele Personen sind nicht mehr genug Plätze frei." : "Bitte prüfe deine Angaben.", false);
+    if (data === "voll") {
+      return showMsg(frei !== null && frei <= 0 ? AUSGEBUCHT : "Für so viele Personen sind nicht mehr genug Plätze frei. Noch frei: " + frei + ".", false);
+    }
+    return showMsg("Bitte prüfe deine Angaben.", false);
   }
   $("form").reset();
   showMsg("Danke, " + name + "! Deine Anmeldung ist eingegangen.", true);
