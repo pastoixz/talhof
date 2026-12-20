@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Gästeliste</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <!-- Login -->
+  <section id="login" class="panel" style="max-width:420px">
+    <h1>Anmelden</h1>
+    <form id="loginForm">
+      <div class="field"><label for="le">E-Mail</label><input id="le" type="email" autocomplete="username" required></div>
+      <div class="field"><label for="lp">Passwort</label><input id="lp" type="password" autocomplete="current-password" required></div>
+      <button type="submit">Anmelden</button>
+      <div id="loginMsg"></div>
+    </form>
+  </section>
+
+  <!-- Verwaltung -->
+  <section id="admin" class="hidden">
+    <h1>Gästeliste</h1>
+    <p class="meta" id="summe"></p>
+
+    <div class="toolbar">
+      <button id="csv" class="secondary">Als CSV herunterladen</button>
+      <button id="clear" class="danger">Liste für nächsten Monat leeren</button>
+      <button id="logout" class="secondary">Abmelden</button>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Name</th><th>Personen</th><th>E-Mail</th><th>Bemerkung</th><th>Angemeldet</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <p id="empty" class="meta hidden">Noch keine Anmeldungen.</p>
+
+    <h2 style="margin-top:48px">Einstellungen für das nächste Essen</h2>
+    <form id="setForm" class="panel">
+      <div class="field"><label for="s_titel">Titel</label><input id="s_titel"></div>
+      <div class="row2">
+        <div class="field"><label for="s_datum">Datum</label><input id="s_datum" type="date"></div>
+        <div class="field"><label for="s_zeit">Uhrzeit</label><input id="s_zeit" type="time"></div>
+      </div>
+      <div class="field"><label for="s_ort">Ort</label><input id="s_ort"></div>
+      <div class="field"><label for="s_max">Maximale Anzahl Gäste</label><input id="s_max" type="number" min="1"></div>
+      <div class="field"><label for="s_flyer">Flyer (Dateiname im Repo oder Bild-URL)</label><input id="s_flyer" placeholder="flyer.jpg"></div>
+      <button type="submit">Einstellungen speichern</button>
+      <div id="setMsg"></div>
+    </form>
+  </section>
+</main>
+
+<!-- Zweifache Bestätigung -->
+<div id="modal" class="modal-bg hidden">
+  <div class="modal" role="dialog" aria-modal="true">
+    <h2 id="mTitle"></h2>
+    <p id="mText"></p>
+    <div class="toolbar">
+      <button id="mYes" class="danger"></button>
+      <button id="mNo" class="secondary">Abbrechen</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="config.js"></script>
+<script>
+const db = supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY);
+const $ = id => document.getElementById(id);
+let gaeste = [];
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+async function init() {
+  const { data: { session } } = await db.auth.getSession();
+  session ? zeigeAdmin() : ($("login").classList.remove("hidden"), $("admin").classList.add("hidden"));
+}
+
+$("loginForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const { error } = await db.auth.signInWithPassword({ email: $("le").value.trim(), password: $("lp").value });
+  if (error) { $("loginMsg").className = "msg err"; $("loginMsg").textContent = "E-Mail oder Passwort stimmt nicht."; return; }
+  zeigeAdmin();
+});
+$("logout").onclick = async () => { await db.auth.signOut(); location.reload(); };
+
+async function zeigeAdmin() {
+  $("login").classList.add("hidden"); $("admin").classList.remove("hidden");
+  await ladeGaeste(); await ladeEinstellungen();
+}
+
+async function ladeGaeste() {
+  const { data, error } = await db.from("anmeldungen").select("*").order("created_at");
+  if (error) { $("summe").textContent = "Fehler beim Laden."; return; }
+  gaeste = data;
+  const summe = data.reduce((a, g) => a + g.personen, 0);
+  const { data: s } = await db.from("einstellungen").select("max_gaeste").eq("id", 1).single();
+  $("summe").textContent = `${data.length} Anmeldungen, ${summe} Personen` + (s ? ` von ${s.max_gaeste} Plätzen` : "");
+  $("rows").innerHTML = data.map(g => `<tr>
+    <td>${esc(g.name)}</td><td>${g.personen}</td><td>${esc(g.email)}</td><td>${esc(g.bemerkung)}</td>
+    <td>${new Date(g.created_at).toLocaleString("de-CH", { dateStyle: "short", timeStyle: "short" })}</td></tr>`).join("");
+  $("empty").classList.toggle("hidden", data.length > 0);
+}
+
+async function ladeEinstellungen() {
+  const { data: e } = await db.from("einstellungen").select("*").eq("id", 1).single();
+  if (!e) return;
+  $("s_titel").value = e.titel || ""; $("s_datum").value = e.datum || "";
+  $("s_zeit").value = e.uhrzeit ? e.uhrzeit.slice(0, 5) : ""; $("s_ort").value = e.ort || "";
+  $("s_max").value = e.max_gaeste; $("s_flyer").value = e.flyer_url || "";
+}
+
+$("setForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const { error } = await db.from("einstellungen").update({
+    titel: $("s_titel").value.trim(), datum: $("s_datum").value || null,
+    uhrzeit: $("s_zeit").value || null, ort: $("s_ort").value.trim(),
+    max_gaeste: parseInt($("s_max").value, 10) || 1, flyer_url: $("s_flyer").value.trim() || null
+  }).eq("id", 1);
+  $("setMsg").className = "msg " + (error ? "err" : "ok");
+  $("setMsg").textContent = error ? "Speichern fehlgeschlagen." : "Einstellungen gespeichert.";
+  ladeGaeste();
+});
+
+$("csv").onclick = () => {
+  const q = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const zeilen = [["Name", "Personen", "E-Mail", "Bemerkung", "Angemeldet"].map(q).join(";")]
+    .concat(gaeste.map(g => [g.name, g.personen, g.email, g.bemerkung, g.created_at].map(q).join(";")));
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["\ufeff" + zeilen.join("\n")], { type: "text/csv" }));
+  a.download = "gaesteliste.csv"; a.click();
+};
+
+// Zweistufige Bestätigung zum Leeren
+function frage(titel, text, knopf) {
+  return new Promise(res => {
+    $("mTitle").textContent = titel; $("mText").textContent = text; $("mYes").textContent = knopf;
+    $("modal").classList.remove("hidden"); $("mNo").focus();
+    const zu = v => { $("modal").classList.add("hidden"); res(v); };
+    $("mYes").onclick = () => zu(true); $("mNo").onclick = () => zu(false);
+  });
+}
+$("clear").onclick = async () => {
+  if (!await frage("Liste leeren?", `Alle ${gaeste.length} Anmeldungen werden gelöscht.`, "Weiter")) return;
+  if (!await frage("Wirklich sicher?", "Das kann nicht rückgängig gemacht werden. Lade vorher bei Bedarf die CSV herunter.", "Ja, endgültig löschen")) return;
+  const { error } = await db.from("anmeldungen").delete().gt("id", 0);
+  if (error) alert("Löschen fehlgeschlagen."); 
+  ladeGaeste();
+};
+
+init();
+</script>
+</body>
+</html>

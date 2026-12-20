@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anmeldung zum Essen</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1 id="titel">Anmeldung zum Essen</h1>
+  <p class="meta" id="meta"></p>
+
+  <div class="grid">
+    <img id="flyer" class="flyer" src="flyer.jpg" alt="Flyer zum Essen">
+
+    <section class="panel">
+      <h2>Jetzt anmelden</h2>
+      <p class="places" id="places"></p>
+      <form id="form" novalidate>
+        <div class="field">
+          <label for="name">Name</label>
+          <input id="name" name="name" autocomplete="name" required maxlength="100">
+        </div>
+        <div class="field">
+          <label for="email">E-Mail</label>
+          <input id="email" name="email" type="email" autocomplete="email" required maxlength="150">
+        </div>
+        <div class="field">
+          <label for="personen">Anzahl Personen</label>
+          <input id="personen" name="personen" type="number" min="1" max="20" value="1" required>
+        </div>
+        <div class="field">
+          <label for="bemerkung">Bemerkung (z. B. Allergien, vegetarisch)</label>
+          <textarea id="bemerkung" name="bemerkung" maxlength="500"></textarea>
+        </div>
+        <input class="honey" type="text" id="website" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
+        <button type="submit" id="send">Anmelden</button>
+        <div id="msg" role="status"></div>
+      </form>
+    </section>
+  </div>
+</main>
+
+<footer>
+  <a href="impressum.html">Impressum</a><a href="ueber-uns.html">Über uns</a>
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="config.js"></script>
+<script>
+const db = supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY);
+const $ = id => document.getElementById(id);
+
+function showMsg(text, ok) {
+  const m = $("msg"); m.textContent = text; m.className = "msg " + (ok ? "ok" : "err");
+}
+
+async function laden() {
+  const { data: e } = await db.from("einstellungen").select("*").eq("id", 1).single();
+  if (e) {
+    $("titel").textContent = e.titel || "Anmeldung zum Essen";
+    document.title = e.titel || document.title;
+    const teile = [];
+    if (e.datum) teile.push(new Date(e.datum + "T00:00").toLocaleDateString("de-CH", { weekday: "long", day: "numeric", month: "long", year: "numeric" }));
+    if (e.uhrzeit) teile.push(e.uhrzeit.slice(0, 5) + " Uhr");
+    if (e.ort) teile.push(e.ort);
+    $("meta").textContent = teile.join(", ");
+    if (e.flyer_url) $("flyer").src = e.flyer_url;
+  }
+  const { data: frei } = await db.rpc("freie_plaetze");
+  if (typeof frei === "number") {
+    if (frei <= 0) {
+      $("places").textContent = "Leider ausgebucht.";
+      $("send").disabled = true;
+    } else {
+      $("places").textContent = frei === 1 ? "Noch 1 Platz frei." : "Noch " + frei + " Plätze frei.";
+      $("personen").max = Math.min(20, frei);
+    }
+  }
+}
+
+$("form").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  if ($("website").value) return; // Spam-Falle
+  const name = $("name").value.trim(), email = $("email").value.trim();
+  const personen = parseInt($("personen").value, 10);
+  if (!name || !email.includes("@") || !(personen >= 1)) {
+    return showMsg("Bitte Name, gültige E-Mail und Personenzahl angeben.", false);
+  }
+  $("send").disabled = true;
+  const { data, error } = await db.rpc("anmelden", {
+    p_name: name, p_email: email, p_personen: personen, p_bemerkung: $("bemerkung").value.trim()
+  });
+  if (error) { $("send").disabled = false; return showMsg("Das hat nicht geklappt. Bitte versuche es später nochmals.", false); }
+  if (data !== "ok") {
+    $("send").disabled = false;
+    await laden();
+    return showMsg(data === "voll" ? "Für so viele Personen sind nicht mehr genug Plätze frei." : "Bitte prüfe deine Angaben.", false);
+  }
+  $("form").reset();
+  showMsg("Danke, " + name + "! Deine Anmeldung ist eingegangen.", true);
+  $("send").disabled = false;
+  laden();
+});
+
+laden();
+</script>
+</body>
+</html>
